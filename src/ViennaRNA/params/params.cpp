@@ -59,18 +59,23 @@ namespace thermorna::viennarna {
 #define TRUNC_MAYBE(X) ((!pf_smooth) ? (double) ((int) (X)) : (X))
 
 /* Rescale Free energy contribution according to deviation of temperature from measurement
- * conditions */
-#define RESCALE_dG(dG, dH, dT) static_cast<int>((dH) - ((dH) - (dG)) * (dT))
+ * conditions, as a double (this is ViennaRNA's RESCALE_dG) */
+#define RESCALE_dG_DBL(dG, dH, dT) ((dH) - ((dH) - (dG)) * (dT))
+
+/* The same truncated to an integer, for the tables of vrna_param_t (ViennaRNA truncates by
+ * assigning to an int). Boltzmann factors and G-quadruplex energies are computed from the
+ * value that is not truncated: RESCALE_dG_DBL. */
+#define RESCALE_dG(dG, dH, dT) static_cast<int>(RESCALE_dG_DBL(dG, dH, dT))
 
 /*
  * Rescale Free energy contribution according to deviation of temperature from measurement
  * conditions and convert it to Boltzmann Factor for specific kT
  */
 #define RESCALE_BF(dG, dH, dT, kT) \
-    (exp(-TRUNC_MAYBE((double) RESCALE_dG((dG), (dH), (dT))) * 10. / kT))
+    (exp(-TRUNC_MAYBE((double) RESCALE_dG_DBL((dG), (dH), (dT))) * 10. / kT))
 
 #define RESCALE_BF_SMOOTH(dG, dH, dT, kT) \
-    (exp(SMOOTH(-TRUNC_MAYBE((double) RESCALE_dG((dG), (dH), (dT)))) * 10. / kT))
+    (exp(SMOOTH(-TRUNC_MAYBE((double) RESCALE_dG_DBL((dG), (dH), (dT)))) * 10. / kT))
 
 #define saltT md->temperature + K0
 
@@ -112,6 +117,12 @@ PRIVATE vrna_exp_param_t* get_exp_params_ali(vrna_md_t* md, unsigned int n_seq, 
  # BEGIN OF FUNCTION DEFINITIONS #
  #################################
  */
+PUBLIC void vrna_params_dirty(void) {
+#if SPEEDUP_PARAMS
+    p_pre_init = pf_pre_init = 0;
+#endif
+}
+
 PUBLIC vrna_param_t* vrna_params(vrna_md_t* md_p) {
     vrna_param_t* cp = NULL;
     vrna_md_t md;
@@ -249,8 +260,8 @@ PRIVATE vrna_param_t* get_scaled_params(vrna_md_t* md) {
 
     for (i = VRNA_GQUAD_MIN_STACK_SIZE; i <= VRNA_GQUAD_MAX_STACK_SIZE; i++)
         for (j = 3 * VRNA_GQUAD_MIN_LINKER_LENGTH; j <= 3 * VRNA_GQUAD_MAX_LINKER_LENGTH; j++) {
-            double GQuadAlpha_T = RESCALE_dG(GQuadAlpha37, GQuadAlphadH, tempf);
-            double GQuadBeta_T = RESCALE_dG(GQuadBeta37, GQuadBetadH, tempf);
+            double GQuadAlpha_T = RESCALE_dG_DBL(GQuadAlpha37, GQuadAlphadH, tempf);
+            double GQuadBeta_T = RESCALE_dG_DBL(GQuadBeta37, GQuadBetadH, tempf);
             double GQuadEnergy = (double) GQuadAlpha_T * (double) (i - 1) +
                                  (double) GQuadBeta_T * log((double) j - 2.);
             params->gquad[i][j] = (int) GQuadEnergy;
@@ -432,8 +443,8 @@ PRIVATE vrna_exp_param_t* get_scaled_exp_params(vrna_md_t* md, double pfs) {
 
     for (i = VRNA_GQUAD_MIN_STACK_SIZE; i <= VRNA_GQUAD_MAX_STACK_SIZE; i++)
         for (j = 3 * VRNA_GQUAD_MIN_LINKER_LENGTH; j <= 3 * VRNA_GQUAD_MAX_LINKER_LENGTH; j++) {
-            double GQuadAlpha_T = RESCALE_dG(GQuadAlpha37, GQuadAlphadH, TT);
-            double GQuadBeta_T = RESCALE_dG(GQuadBeta37, GQuadBetadH, TT);
+            double GQuadAlpha_T = RESCALE_dG_DBL(GQuadAlpha37, GQuadAlphadH, TT);
+            double GQuadBeta_T = RESCALE_dG_DBL(GQuadBeta37, GQuadBetadH, TT);
             double GQuadEnergy = (double) GQuadAlpha_T * (double) (i - 1) +
                                  (double) GQuadBeta_T * log((double) j - 2.);
             pf->expgquad[i][j] = exp(-TRUNC_MAYBE((double) ((int) GQuadEnergy)) * 10. / kT);
@@ -474,15 +485,15 @@ PRIVATE vrna_exp_param_t* get_scaled_exp_params(vrna_md_t* md, double pfs) {
     /* special case of size 2 internal loops (single mismatch) */
     if (james_rule) pf->expinternal[2] = exp(-80 * 10. / kT);
 
-    GT = RESCALE_dG(bulge37[30], bulgedH[30], TT);
+    GT = RESCALE_dG_DBL(bulge37[30], bulgedH[30], TT);
     for (i = 31; i <= MAXLOOP; i++)
         pf->expbulge[i] = exp(-TRUNC_MAYBE(GT + (pf->lxc * log(i / 30.))) * 10. / kT);
 
-    GT = RESCALE_dG(internal_loop37[30], internal_loopdH[30], TT);
+    GT = RESCALE_dG_DBL(internal_loop37[30], internal_loopdH[30], TT);
     for (i = 31; i <= MAXLOOP; i++)
         pf->expinternal[i] = exp(-TRUNC_MAYBE(GT + (pf->lxc * log(i / 30.))) * 10. / kT);
 
-    GT = RESCALE_dG(ninio37, niniodH, TT);
+    GT = RESCALE_dG_DBL(ninio37, niniodH, TT);
     for (j = 0; j <= MAXLOOP; j++)
         pf->expninio[2][j] = exp(-MIN2(MAX_NINIO, j * TRUNC_MAYBE(GT)) * 10. / kT);
 
@@ -636,8 +647,8 @@ PRIVATE vrna_exp_param_t* get_exp_params_ali(vrna_md_t* md, unsigned int n_seq, 
     for (unsigned int i = VRNA_GQUAD_MIN_STACK_SIZE; i <= VRNA_GQUAD_MAX_STACK_SIZE; i++)
         for (unsigned int j = 3 * VRNA_GQUAD_MIN_LINKER_LENGTH;
              j <= 3 * VRNA_GQUAD_MAX_LINKER_LENGTH; j++) {
-            double GQuadAlpha_T = RESCALE_dG(GQuadAlpha37, GQuadAlphadH, TT);
-            double GQuadBeta_T = RESCALE_dG(GQuadBeta37, GQuadBetadH, TT);
+            double GQuadAlpha_T = RESCALE_dG_DBL(GQuadAlpha37, GQuadAlphadH, TT);
+            double GQuadBeta_T = RESCALE_dG_DBL(GQuadBeta37, GQuadBetadH, TT);
             GT = ((double) GQuadAlpha_T) * ((double) (i - 1)) +
                  ((double) GQuadBeta_T) * log(((double) j) - 2.);
             pf->expgquad[i][j] = exp(-TRUNC_MAYBE(GT) * 10. / kTn);
@@ -689,15 +700,15 @@ PRIVATE vrna_exp_param_t* get_exp_params_ali(vrna_md_t* md, unsigned int n_seq, 
     /* special case of size 2 internal loops (single mismatch) */
     if (james_rule) pf->expinternal[2] = exp(-80 * 10. / kTn);
 
-    GT = RESCALE_dG(bulge37[30], bulgedH[30], TT);
+    GT = RESCALE_dG_DBL(bulge37[30], bulgedH[30], TT);
     for (unsigned int i = 31; i <= MAXLOOP; i++)
         pf->expbulge[i] = exp(-(GT + (pf->lxc * log(i / 30.))) * 10. / kTn);
 
-    GT = RESCALE_dG(internal_loop37[30], internal_loopdH[30], TT);
+    GT = RESCALE_dG_DBL(internal_loop37[30], internal_loopdH[30], TT);
     for (unsigned int i = 31; i <= MAXLOOP; i++)
         pf->expinternal[i] = exp(-(GT + (pf->lxc * log(i / 30.))) * 10. / kTn);
 
-    GT = RESCALE_dG(ninio37, niniodH, TT);
+    GT = RESCALE_dG_DBL(ninio37, niniodH, TT);
     for (unsigned int j = 0; j <= MAXLOOP; j++)
         pf->expninio[2][j] = exp(-MIN2(MAX_NINIO, j * GT) * 10. / kTn);
 

@@ -153,6 +153,23 @@ struct vrna_exp_param_s {
 };
 
 /**
+ *  @brief  Tell vrna_params() and vrna_exp_params() that the energy parameters have changed
+ *
+ *  vrna_params() and vrna_exp_params() keep the tables they scaled last and hand out a copy
+ *  of them when they are called again with the same model details. After this function they
+ *  scale the current energy parameters again.
+ *
+ *  vrna_params_load() and vrna_params_load_from_string() call it. Call it yourself after
+ *  changing one of the global energy parameter variables (ViennaRNA/params/default.hpp)
+ *  directly.
+ *
+ *  ViennaRNA 2.8.0. Without it (ViennaRNA 2.7.2, ThermoRNA up to 0.2.2) the first scaling
+ *  after loading another parameter set returned the previous set's tables when the model
+ *  details were the same.
+ */
+void vrna_params_dirty(void);
+
+/**
  *  @brief  Get a data structure containing prescaled free energy parameters
  *
  *  If a NULL pointer is passed for the model details parameter, the default

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(ThermoRNA
-    VERSION 0.2.2
+    VERSION 0.2.3
     LANGUAGES CXX
     DESCRIPTION "ThermoRNA: A C++ library for processing thermodynamic data of RNA structures and their energy calculations."
 )
@@ -200,7 +200,7 @@ if(THERMORNA_BUILD_TESTS AND THERMORNA_RNASTRUCTURE)
 
     enable_testing()
     add_executable(ThermoRNATests test/test_rnastructure.cpp test/test_rnastructure_eval.cpp
-                                  test/test_viennarna_eval.cpp)
+                                  test/test_viennarna_eval.cpp test/test_viennarna_params.cpp)
     target_link_libraries(ThermoRNATests PRIVATE ThermoRNALib GTest::gtest_main)
     # The tests redo some of RNAstructure's arithmetic to compare with, so they follow the same
     # rule as the library: no fused multiply-add (Clang fuses by default on Apple Silicon).

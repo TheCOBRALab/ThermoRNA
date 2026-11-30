@@ -9,6 +9,7 @@
 #include "config.h"
 #endif
 
+#include "ViennaRNA/params/basic.hpp"
 #include "ViennaRNA/params/constants.hpp"
 #include "ViennaRNA/params/default.hpp"
 #include "ViennaRNA/params/io.hpp"
@@ -710,6 +711,8 @@ int set_parameters_from_string(char** file_content, const char* name) {
     /* store file name of parameter data set */
     free(last_param_file);
     last_param_file = (name) ? strdup(name) : NULL;
+    /* the tables vrna_params() and vrna_exp_params() scaled before are out of date from here on */
+    vrna_params_dirty();
 
     if (strncmp(file_content[line_no++], "## RNAfold parameter file v2.0", 30) != 0) {
         vrna_log_warning(

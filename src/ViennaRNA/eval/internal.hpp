@@ -12,6 +12,11 @@
 #define INLINE
 #endif
 namespace thermorna::viennarna {
+// Defined below, after vrna_E_internal(), which passes its arguments on to it.
+inline int vrna_en_internal(unsigned int n1, unsigned int n2, unsigned int type,
+                            unsigned int type_2, unsigned int si1, unsigned int sj1,
+                            unsigned int sp1, unsigned int sq1, vrna_param_t* P);
+
 /**
  *  @brief  Compute the Energy of an internal loop
  *
@@ -62,12 +67,111 @@ namespace thermorna::viennarna {
 // which makes the inlined code faster.
 inline int vrna_E_internal(unsigned int n1, unsigned int n2, unsigned int type, unsigned int type_2,
                            int si1, int sj1, int sp1, int sq1, vrna_param_t* P) {
-    /* compute energy of degree 2 loop (stack bulge or internal) */
+    return vrna_en_internal(n1, n2, type, type_2, static_cast<unsigned int>(si1),
+                            static_cast<unsigned int>(sj1), static_cast<unsigned int>(sp1),
+                            static_cast<unsigned int>(sq1), P);
+}
+
+// The three functions below are new in ViennaRNA 2.8.0: the stack, the bulge and the internal
+// loop on their own, for recursions that already know which of them they have.
+
+/**
+ *  @brief  Energy of two stacked base pairs
+ *
+ *  The stacking energy of the pair types @p type and @p type_2 plus, at a salt concentration
+ *  other than the standard one, the salt correction for a stack. As for vrna_E_internal(),
+ *  the enclosed pair is given turned around: for an enclosed pair (p,q), @p type_2 is the
+ *  type of (q,p).
+ *
+ *  The same as vrna_E_internal() for a loop without unpaired nucleotides.
+ *
+ *  @param  type    The pair type of the closing base pair
+ *  @param  type_2  The pair type of the enclosed base pair
+ *  @param  P       The datastructure containing scaled energy parameters
+ *  @return The free energy of the stack in dcal/mol (#INF without parameters)
+ */
+inline int vrna_en_stack(unsigned int type, unsigned int type_2, vrna_param_t* P) {
+    if (!P) return INF;
+
+    return P->stack[type][type_2] + P->SaltStack;
+}
+
+/**
+ *  @brief  Energy of a bulge loop
+ *
+ *  A bulge is an internal loop with unpaired nucleotides on one side only, so its energy does
+ *  not depend on the nucleotides next to the two pairs. A bulge of one nucleotide includes the
+ *  stacking energy of the two pairs; @p n = 0 is the stack itself (vrna_en_stack()).
+ *
+ *  The same as vrna_E_internal() with @p n unpaired nucleotides on one side and none on the
+ *  other.
+ *
+ *  @param  n       The number of unpaired nucleotides
+ *  @param  type    The pair type of the closing base pair
+ *  @param  type_2  The pair type of the enclosed base pair
+ *  @param  P       The datastructure containing scaled energy parameters
+ *  @return The free energy of the bulge in dcal/mol (#INF without parameters, or if the model
+ *          details forbid the loop)
+ */
+inline int vrna_en_bulge(unsigned int n, unsigned int type, unsigned int type_2, vrna_param_t* P) {
+    unsigned int backbones;
+    int energy;
+
+    if (!P) return INF;
+
+    if (n == 0) /* stack */
+        return P->stack[type][type_2] + P->SaltStack;
+
+    /* forbidden loop ? */
+    if ((P->model_details.noGUclosure) &&
+        ((type_2 == 3) || (type_2 == 4) || (type == 3) || (type == 4)))
+        return INF;
+
+    energy = (n <= MAXLOOP) ? P->bulge[n] : (P->bulge[30] + (int) (P->lxc * log(n / 30.)));
+
+    if (n == 1) {
+        /* add stacking energy for 1-bulges */
+        energy += P->stack[type][type_2];
+    } else {
+        if (type > 2) energy += P->TerminalAU;
+
+        if (type_2 > 2) energy += P->TerminalAU;
+    }
+
+    if (P->model_details.salt != VRNA_MODEL_DEFAULT_SALT) {
+        /* salt correction for loop */
+        backbones = n + 2;
+        if (backbones <= MAXLOOP + 1)
+            energy += P->SaltLoop[backbones];
+        else
+            energy += vrna_salt_loop_int(backbones, P->model_details.salt, P->temperature + K0,
+                                         P->model_details.backbone_length);
+    }
+
+    return energy;
+}
+
+/**
+ *  @brief  Compute the Energy of an internal loop
+ *
+ *  vrna_E_internal() with the nucleotides next to the pairs given as unsigned values: a stack
+ *  for @p n1 = @p n2 = 0 (vrna_en_stack()), a bulge if one of them is 0 (vrna_en_bulge()), and
+ *  an internal loop otherwise. See vrna_E_internal() for the layout of the loop and for the
+ *  parameters.
+ *
+ *  @return The free energy of the loop in dcal/mol (#INF without parameters, or if the model
+ *          details forbid the loop)
+ */
+inline int vrna_en_internal(unsigned int n1, unsigned int n2, unsigned int type,
+                            unsigned int type_2, unsigned int si1, unsigned int sj1,
+                            unsigned int sp1, unsigned int sq1, vrna_param_t* P) {
+    /* compute energy of degree 2 loop (stack, bulge or true internal) */
     unsigned int nl, ns, u, backbones;
     int energy;
 
     if (!P) return INF;
 
+    /* get smaller and larger loop size */
     if (n1 > n2) {
         nl = n1;
         ns = n2;
@@ -76,27 +180,17 @@ inline int vrna_E_internal(unsigned int n1, unsigned int n2, unsigned int type, 
         ns = n1;
     }
 
-    if (nl == 0) /* stack */
-        return P->stack[type][type_2] + P->SaltStack;
+    if (ns == 0) /* stack, or bulge on either side */
+        return vrna_en_bulge(nl, type, type_2, P);
+
+    /* forbidden loop ? */
+    if ((P->model_details.noGUclosure) &&
+        ((type_2 == 3) || (type_2 == 4) || (type == 3) || (type == 4)))
+        return INF;
 
     energy = 0;
 
     switch (ns) {
-        case 0:
-            /* bulge */
-            energy =
-                (nl <= MAXLOOP) ? P->bulge[nl] : (P->bulge[30] + (int) (P->lxc * log(nl / 30.)));
-            if (nl == 1) {
-                /* add stacking energy for 1-bulges */
-                energy += P->stack[type][type_2];
-            } else {
-                if (type > 2) energy += P->TerminalAU;
-
-                if (type_2 > 2) energy += P->TerminalAU;
-            }
-
-            break;
-
         case 1:
             if (nl == 1) {
                 /* 1x1 loop */
@@ -144,10 +238,6 @@ inline int vrna_E_internal(unsigned int n1, unsigned int n2, unsigned int type, 
 
             break;
     }
-
-    if ((P->model_details.noGUclosure) &&
-        ((type_2 == 3) || (type_2 == 4) || (type == 3) || (type == 4)))
-        return INF;
 
     if (P->model_details.salt != VRNA_MODEL_DEFAULT_SALT) {
         /* salt correction for loop */

@@ -6,7 +6,7 @@ This repository is REQUIRED for Knotergy to run. Setting it to private will prev
 
 It includes:
 
-- Lightweight package of ViennaRNA param loader + low level eval functions
+- Lightweight package of ViennaRNA param loader + low level eval functions (as of ViennaRNA 2.8.0)
 - Lightweight package of RNAstructure's param loader: the tables efn2 uses, with any number of modified bases at once
 - RNAstructure low level eval functions: efn2's energy of every kind of loop and of single stems, from encoded nucleotides
 
@@ -23,7 +23,7 @@ set(THERMORNA_RNASTRUCTURE ON CACHE BOOL "" FORCE)  # optional, see below
 
 FetchContent_Declare(ThermoRNA
     GIT_REPOSITORY https://github.com/TheCOBRALab/ThermoRNA.git
-    GIT_TAG v0.2.2 # Set desired version
+    GIT_TAG v0.2.3 # Set desired version
 )
 FetchContent_MakeAvailable(ThermoRNA)
 ```
