@@ -5,13 +5,11 @@
 // need no setup. tools/rnastructure_parity compares every table entry against RNAstructure's
 // own loader.
 
+#include "test_files.hpp"
+
 #include <RNAstructure/detail/text.hpp>
 #include <RNAstructure/rnastructure.hpp>
 #include <gtest/gtest.h>
-#include <sys/stat.h>
-
-#include <dirent.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +22,11 @@
 #include <vector>
 
 namespace rs = thermorna::rnastructure;
+
+using thermorna_test::files_with_prefix;
+using thermorna_test::make_dir;
+using thermorna_test::make_temp_dir;
+using thermorna_test::write_text;
 
 namespace {
 
@@ -39,68 +42,6 @@ std::string read_text(const std::string& path) {
     std::string text;
     EXPECT_TRUE(rs::detail::read_file(path, text)) << path;
     return text;
-}
-
-void write_text(const std::string& path, const std::string& text) {
-    std::FILE* file = std::fopen(path.c_str(), "wb");
-    ASSERT_NE(file, nullptr) << path;
-    std::fwrite(text.data(), 1, text.size(), file);
-    std::fclose(file);
-}
-
-void remove_tree(const std::string& path) {
-    if (DIR* d = opendir(path.c_str())) {
-        while (const dirent* e = readdir(d)) {
-            const std::string name = e->d_name;
-            if (name == "." || name == "..") continue;
-            const std::string child = path + "/" + name;
-            struct stat info{};
-            if (lstat(child.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
-                remove_tree(child);
-            } else {
-                std::remove(child.c_str());
-            }
-        }
-        closedir(d);
-    }
-    rmdir(path.c_str());
-}
-
-// Temporary folders of this test program, removed when it exits.
-struct TempDirs {
-    std::vector<std::string> paths;
-    TempDirs() = default;
-    TempDirs(const TempDirs&) = delete;
-    TempDirs& operator=(const TempDirs&) = delete;
-    ~TempDirs() {
-        for (const std::string& path : paths) remove_tree(path);
-    }
-};
-
-std::string make_temp_dir() {
-    static TempDirs dirs;
-    const char* tmp = std::getenv("TMPDIR");
-    std::string pattern = std::string(tmp != nullptr && *tmp != '\0' ? tmp : "/tmp") +
-                          "/thermorna_rnastructure_XXXXXX";
-    const char* dir = mkdtemp(pattern.data());
-    EXPECT_NE(dir, nullptr) << pattern;
-    if (dir == nullptr) return std::string();
-    dirs.paths.emplace_back(dir);
-    return dir;
-}
-
-std::vector<std::string> files_with_prefix(const std::string& dir, const std::string& prefix) {
-    std::vector<std::string> names;
-    if (DIR* d = opendir(dir.c_str())) {
-        while (dirent* e = readdir(d)) {
-            const std::string name = e->d_name;
-            if (name == "." || name == "..") continue;
-            if (name.compare(0, prefix.size(), prefix) == 0) names.push_back(name);
-        }
-        closedir(d);
-    }
-    std::sort(names.begin(), names.end());
-    return names;
 }
 
 // RNAstructure's layout (its data_tables): every shipped set and pseudconst.dat in one folder.
@@ -131,6 +72,7 @@ void copy_alphabet(const std::string& from, const std::string& prefix, const std
             std::size_t end = text.find('\n', start);
             if (end == std::string::npos) end = text.size();
             std::string line = text.substr(start, end - start);
+            if (!line.empty() && line.back() == '\r') line.pop_back();  // a CR LF checkout
             const std::size_t first = line.find_first_not_of(" \t\r");
             if (first != std::string::npos && line[first] != '#') line = edit(name, line);
             out += line + "\n";
@@ -304,6 +246,12 @@ TEST(Text, ParseDoubleMatchesStrtod) {
         const double got = rs::detail::parse_double(token);
         if (std::isnan(expected)) {
             EXPECT_TRUE(std::isnan(got)) << token;
+        } else if (expected == 0.0 && got == 0.0 &&
+                   token.substr(0, token.find_first_of("eE")).find_first_of("0123456789") ==
+                       std::string::npos) {
+            // No number at all, such as "-." or "-.e1": zero, whose sign is the C library's
+            // choice (negative from MinGW's strtod, positive from the others and from
+            // parse_double).
         } else {
             EXPECT_EQ(std::memcmp(&expected, &got, sizeof got), 0) << token << " " << expected;
         }
@@ -841,14 +789,47 @@ void copy_set(const std::string& prefix, const std::string& folder, const std::s
 // files under unprefixed names.
 std::string make_set_tree() {
     const std::string root = make_temp_dir();
-    for (const char* folder : {"/turner2004", "/m6A", "/m1Ψ", "/Ψ"}) {
-        EXPECT_EQ(mkdir((root + folder).c_str(), 0755), 0) << folder;
-    }
+    for (const char* folder : {"/turner2004", "/m6A", "/m1Ψ", "/Ψ"}) make_dir(root + folder);
     copy_set("rna", root + "/turner2004", "rna");
     copy_set("m6A", root + "/m6A", "m6A");
     copy_set("1", root + "/m1Ψ", "1");
     copy_set("PSU", root + "/Ψ", "");
     return root;
+}
+
+// The tables of two loads are the same: every entry of the tables with four indices, and
+// random entries of the larger ones.
+void expect_same_tables(const rs::Datatable& a, const rs::Datatable& b) {
+    ASSERT_EQ(a.size(), b.size());
+    for (rs::Code c = 0; c < b.size(); ++c) EXPECT_EQ(a.symbols(c), b.symbols(c));
+    for (rs::Table4D table : kAllTables) {
+        for_each4(b.size(), [&](rs::Code c, rs::Code d, rs::Code e, rs::Code f) {
+            ASSERT_EQ(a.table4(table, c, d, e, f), b.table4(table, c, d, e, f));
+        });
+    }
+    std::mt19937 rng(11);
+    std::uniform_int_distribution<int> pick(0, static_cast<int>(b.size()) - 1);
+    for (int trial = 0; trial < 100000; ++trial) {
+        rs::Code k[8];
+        for (rs::Code& x : k) x = rs::Code(pick(rng));
+        ASSERT_EQ(a.dangle(k[0], k[1], k[2], 1 + std::size_t(k[3] % 2)),
+                  b.dangle(k[0], k[1], k[2], 1 + std::size_t(k[3] % 2)));
+        ASSERT_EQ(a.iloop11(k[0], k[1], k[2], k[3], k[4], k[5]),
+                  b.iloop11(k[0], k[1], k[2], k[3], k[4], k[5]));
+        ASSERT_EQ(a.iloop21(k[0], k[1], k[2], k[3], k[4], k[5], k[6]),
+                  b.iloop21(k[0], k[1], k[2], k[3], k[4], k[5], k[6]));
+        ASSERT_EQ(a.iloop22(k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]),
+                  b.iloop22(k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]));
+        ASSERT_EQ(a.tloop(k), b.tloop(k));
+        ASSERT_EQ(a.triloop(k), b.triloop(k));
+        ASSERT_EQ(a.hexaloop(k), b.hexaloop(k));
+    }
+    EXPECT_EQ(a.inter(), b.inter());
+    EXPECT_EQ(a.bulge(), b.bulge());
+    EXPECT_EQ(a.hairpin(), b.hairpin());
+    EXPECT_EQ(a.misc().efn2a, b.misc().efn2a);
+    EXPECT_EQ(a.misc().prelog, b.misc().prelog);
+    EXPECT_EQ(a.RT(), b.RT());
 }
 
 template <typename F>
@@ -884,31 +865,7 @@ TEST(ParameterSets, FolderPerSetLoadsLikeDataTables) {
     EXPECT_EQ(folders.origin(folders.code("1")), "m1Ψ");
     EXPECT_EQ(folders.origin(folders.code("A")), "turner2004");
 
-    ASSERT_EQ(folders.size(), flat.size());
-    for (rs::Code c = 0; c < flat.size(); ++c) EXPECT_EQ(folders.symbols(c), flat.symbols(c));
-    for (rs::Table4D table : kAllTables) {
-        for_each4(flat.size(), [&](rs::Code a, rs::Code b, rs::Code c, rs::Code e) {
-            ASSERT_EQ(folders.table4(table, a, b, c, e), flat.table4(table, a, b, c, e));
-        });
-    }
-    std::mt19937 rng(7);
-    std::uniform_int_distribution<int> pick(0, static_cast<int>(flat.size()) - 1);
-    for (int trial = 0; trial < 100000; ++trial) {
-        rs::Code k[8];
-        for (rs::Code& x : k) x = rs::Code(pick(rng));
-        ASSERT_EQ(folders.dangle(k[0], k[1], k[2], 1 + std::size_t(k[3] % 2)),
-                  flat.dangle(k[0], k[1], k[2], 1 + std::size_t(k[3] % 2)));
-        ASSERT_EQ(folders.iloop11(k[0], k[1], k[2], k[3], k[4], k[5]),
-                  flat.iloop11(k[0], k[1], k[2], k[3], k[4], k[5]));
-        ASSERT_EQ(folders.iloop21(k[0], k[1], k[2], k[3], k[4], k[5], k[6]),
-                  flat.iloop21(k[0], k[1], k[2], k[3], k[4], k[5], k[6]));
-        ASSERT_EQ(folders.iloop22(k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]),
-                  flat.iloop22(k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]));
-        ASSERT_EQ(folders.tloop(k), flat.tloop(k));
-        ASSERT_EQ(folders.hexaloop(k), flat.hexaloop(k));
-    }
-    EXPECT_EQ(folders.misc().efn2a, flat.misc().efn2a);
-    EXPECT_EQ(folders.hairpin(), flat.hairpin());
+    expect_same_tables(folders, flat);
     EXPECT_EQ(folders.encode("GG6APUCC1"), flat.encode("GG6APUCC1"));
 }
 
@@ -931,6 +888,58 @@ TEST(ParameterSets, FolderPerSetAtOtherTemperatures) {
     options.modifications = {{root + "/m1Ψ"}};
     expect_message([&] { (void) rs::Datatable::load(options); }, "'m1Ψ' cannot be rescaled");
 }
+
+// A checkout or an editor on Windows may have turned the line endings into CR LF. The tables
+// that are read stay the same.
+TEST(ParameterSets, WindowsLineEndings) {
+    const std::string root = make_temp_dir();
+    const auto copy_with_crlf = [&](const std::string& from, const std::string& folder) {
+        make_dir(root + folder);
+        for (const std::string& name : files_with_prefix(from, "")) {
+            // (without the CR LF that a checkout on Windows may already have)
+            const std::string text = replace_all(read_text(from + "/" + name), "\r\n", "\n");
+            write_text(root + folder + "/" + name, replace_all(text, "\n", "\r\n"));
+        }
+    };
+    copy_with_crlf(set_dir("rna"), "/turner2004");
+    copy_with_crlf(set_dir("PSU"), "/Ψ");
+    copy_with_crlf(kParams + "/pseudoknot", "/pseudoknot");
+    EXPECT_NE(read_text(root + "/turner2004/rna.stack.dg").find("\r\n"), std::string::npos);
+
+    rs::LoadOptions options;
+    options.data_directory = root + "/turner2004";
+    options.modifications = {{root + "/Ψ"}};
+    expect_same_tables(rs::Datatable::load(options), load({"PSU"}));
+    // and the enthalpy tables, which another temperature needs
+    options.modifications.clear();
+    options.temperature = 290.0;
+    expect_same_tables(rs::Datatable::load(options), load({}, 290.0));
+
+    EXPECT_EQ(rs::PseudoknotConstants::read(root + "/pseudoknot").values,
+              rs::PseudoknotConstants::read(kParams + "/pseudoknot").values);
+}
+
+#ifdef _WIN32
+// Windows separates folders with '\\' as well as with '/'.
+TEST(ParameterSets, BackslashesSeparateFolders) {
+    const std::string root = make_set_tree();
+    const rs::ParameterSetLocation m1psi = rs::locate_parameter_set(root + "\\m1Ψ\\");
+    EXPECT_EQ(m1psi.prefix, "1");
+    EXPECT_EQ(m1psi.name, "m1Ψ");
+    EXPECT_EQ(m1psi.file("stack", ".dg"), root + "\\m1Ψ\\1.stack.dg");
+    EXPECT_EQ(rs::find_set_folder(root + "\\", "rna").directory, root + "\\turner2004");
+
+    rs::LoadOptions options;
+    options.data_directory = root + "\\turner2004";
+    options.modifications = {{root + "\\m6A"}};
+    const rs::Datatable data = rs::Datatable::load(options);
+    EXPECT_EQ(data.base().name(), "turner2004");
+    EXPECT_EQ(data.modification_name(0), "m6A");
+    // The hint for a folder name where a path was meant looks next to the base set's folder.
+    options.modifications = {{"m6A"}};
+    expect_message([&] { (void) rs::Datatable::load(options); }, root + "\\m6A");
+}
+#endif
 
 TEST(ParameterSets, FindsSetsAndReportsMistakes) {
     const std::vector<std::string> sets = rs::list_parameter_sets(flat_dir());
@@ -968,16 +977,16 @@ TEST(ParameterSets, FindsSetsAndReportsMistakes) {
     expect_message([&] { (void) rs::find_set_folder(root, "PSU"); }, "'turner2004' (rna)");
     expect_message([&] { (void) rs::find_set_folder(root, ""); }, "No parameter set name");
     // Folder names win over file prefixes, exact matches over matches ignoring case.
-    EXPECT_EQ(mkdir((root + "/m6A_v2").c_str(), 0755), 0);
+    make_dir(root + "/m6A_v2");
     copy_set("m6A", root + "/m6A_v2", "m6A");
     EXPECT_EQ(rs::find_set_folder(root, "m6A").directory, root + "/m6A");
     EXPECT_EQ(rs::find_set_folder(root, "m6A_V2").directory, root + "/m6A_v2");
-    EXPECT_EQ(mkdir((root + "/other").c_str(), 0755), 0);
+    make_dir(root + "/other");
     copy_set("m6A", root + "/other", "M6A");
     EXPECT_EQ(rs::find_set_folder(root, "M6A").name, "other");
 
     // Two sets with file prefix "1": the prefix no longer names one of them.
-    EXPECT_EQ(mkdir((root + "/m1Ψ_copy").c_str(), 0755), 0);
+    make_dir(root + "/m1Ψ_copy");
     copy_set("1", root + "/m1Ψ_copy", "1");
     expect_message([&] { (void) rs::find_set_folder(root, "1"); }, "several parameter sets");
     expect_message([&] { (void) rs::find_set_folder(root, "1"); }, "'m1Ψ_copy' (1)");

@@ -23,7 +23,7 @@ set(THERMORNA_RNASTRUCTURE ON CACHE BOOL "" FORCE)  # optional, see below
 
 FetchContent_Declare(ThermoRNA
     GIT_REPOSITORY https://github.com/TheCOBRALab/ThermoRNA.git
-    GIT_TAG v0.2.3 # Set desired version
+    GIT_TAG v0.2.4 # Set desired version
 )
 FetchContent_MakeAvailable(ThermoRNA)
 ```
@@ -44,6 +44,13 @@ viennarna::vrna_params_load_DNA_Mathews2004();
 viennarna::vrna_md_set_default(&md);
 p = viennarna::vrna_params(&md);
 ```
+
+## Windows
+
+ThermoRNA builds with Visual Studio 2022 or later and with MinGW-w64.
+
+Visual Studio's generators take the build type when building:
+`cmake --build build --config Release`, then `ctest --test-dir build -C Release`.
 
 ## RNAstructure parameters (efn2)
 
@@ -315,6 +322,7 @@ ctest --test-dir build
 
 The tests use the sets in `params/RNAstructure`. The energy functions are compared with what
 `efn2 -w` prints for each loop of about 170 structures. `-DCMAKE_BUILD_TYPE=Debug` builds them
-with AddressSanitizer and UBSan. With `-DTHERMORNA_RNASTRUCTURE_SOURCE=/path/to/RNAstructure` (its
-source tree), `RNAstructureParity` also compares every table entry with RNAstructure's own
-loader (see `tools/rnastructure_parity`).
+with AddressSanitizer and UBSan (not on Windows). With
+`-DTHERMORNA_RNASTRUCTURE_SOURCE=/path/to/RNAstructure` (its source tree), `RNAstructureParity`
+also compares every table entry with RNAstructure's own loader (see
+`tools/rnastructure_parity`).

@@ -1,5 +1,6 @@
 #include "RNAstructure/params/pseudoknot.hpp"
 
+#include "RNAstructure/detail/files.hpp"
 #include "RNAstructure/detail/text.hpp"
 #include "RNAstructure/error.hpp"
 
@@ -39,11 +40,10 @@ PseudoknotConstants PseudoknotConstants::parse(std::string_view text, const std:
 PseudoknotConstants PseudoknotConstants::read(const std::string& directory) {
     std::string where = directory;
     if (where.empty()) {
-        const char* environment = std::getenv("DATAPATH");
-        if (environment == nullptr || *environment == '\0') {
+        where = detail::environment_variable("DATAPATH");
+        if (where.empty()) {
             throw ParameterError("No data_tables directory was given and DATAPATH is not set.");
         }
-        where = environment;
     }
     const std::string path = where + "/pseudconst.dat";
     std::string text;

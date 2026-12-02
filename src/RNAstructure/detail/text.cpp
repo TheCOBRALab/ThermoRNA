@@ -1,5 +1,6 @@
 #include "RNAstructure/detail/text.hpp"
 
+#include "RNAstructure/detail/files.hpp"
 #include "RNAstructure/utils/graphemes.hpp"
 
 #include <cmath>
@@ -30,7 +31,7 @@ double strtod_fallback(std::string_view token) {
 }  // namespace
 
 bool read_file(const std::string& path, std::string& out) {
-    std::FILE* file = std::fopen(path.c_str(), "rb");
+    std::FILE* file = open_for_reading(path);
     if (file == nullptr) return false;
 
     out.clear();

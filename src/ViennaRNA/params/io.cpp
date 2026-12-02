@@ -24,6 +24,12 @@
 #include <algorithm>
 #include <cstdlib>
 
+#ifdef _WIN32
+#include <exception>
+#include <filesystem>
+#include <string>
+#endif
+
 namespace thermorna::viennarna {
 
 namespace {
@@ -62,6 +68,8 @@ int dangle_shift[2] = {1, 0};
  */
 
 char* vrna_basename(const char* path);
+
+FILE* open_file(const char* fname, const char* mode);
 
 char* vrna_read_line(FILE* fp);
 
@@ -410,7 +418,7 @@ PUBLIC void write_parameter_file(const char fname[]) {
     const char* pnames[] = {"NP", "CG", "GC", "GU", "UG", "AU", "UA", " @"};
     const char bnames[] = "@ACGU";
 
-    outfp = fopen(fname, "w");
+    outfp = open_file(fname, "w");
     if (!outfp) {
         vrna_log_error("can't open file %s", fname);
         return;
@@ -666,7 +674,7 @@ char** file2array(const char fname[]) {
 
     content = NULL;
 
-    if ((fp = fopen(fname, "r"))) {
+    if ((fp = open_file(fname, "r"))) {
         lines_num = 0;
         lines_mem = 32768;
 
@@ -1372,7 +1380,7 @@ int save_parameter_file(const char fname[], [[maybe_unused]] unsigned int option
     const char* pnames[] = {"NP", "CG", "GC", "GU", "UG", "AU", "UA", " @"};
     const char bnames[] = "@ACGU";
 
-    outfp = fopen(fname, "w");
+    outfp = open_file(fname, "w");
     if (!outfp) {
         vrna_log_warning("can't open file %s", fname);
         return 0;
@@ -1614,11 +1622,34 @@ int save_parameter_file(const char fname[], [[maybe_unused]] unsigned int option
     return 1;
 }
 
+/* fopen() for a file name in UTF-8. The C library of Windows reads a char file name in the
+ * system's code page, so there the name goes to the wide-character function. */
+FILE* open_file(const char* fname, const char* mode) {
+#ifdef _WIN32
+    try {
+        const std::wstring wide_mode(mode, mode + strlen(mode));
+
+        return _wfopen(std::filesystem::u8path(fname).c_str(), wide_mode.c_str());
+    } catch (const std::exception&) {
+        /* the name is not UTF-8 */
+        return NULL;
+    }
+#else
+    return fopen(fname, mode);
+#endif
+}
+
 char* vrna_basename(const char* path) {
     char* name = nullptr;
 
     if (path) {
         const char* ptr = strrchr(path, DIRSEPC);
+#ifdef _WIN32
+        /* Windows separates directories with either slash */
+        const char* backslash = strrchr(path, '\\');
+
+        if (backslash && (!ptr || backslash > ptr)) ptr = backslash;
+#endif
 
         if (ptr && (*(ptr + 1) != '\0'))
             name = strdup(ptr + 1);

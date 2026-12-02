@@ -9,6 +9,13 @@ namespace thermorna::viennarna {
 #define vrna_alloc(S) calloc(1, (S))
 #define vrna_realloc(p, S) realloc(p, S)
 
+/* deactivate ANSI colors in TTY output if we compile for windows */
+#ifndef VRNA_WITHOUT_TTY_COLORS
+#ifdef _WIN32
+#define VRNA_WITHOUT_TTY_COLORS
+#endif
+#endif
+
 #define ANSI_COLOR_BRIGHT "\x1b[1m"
 #define ANSI_COLOR_UNDERLINE "\x1b[4m"
 #define ANSI_COLOR_RED "\x1b[31m"

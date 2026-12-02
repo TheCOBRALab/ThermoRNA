@@ -2,7 +2,10 @@
 
 #include "ViennaRNA/datastructures/array.hpp"
 
+/* isatty() is not available for Windows systems */
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 #include <ctime>
 
@@ -53,6 +56,7 @@ static void log_v(vrna_log_event_t* event);
  # BEGIN OF FUNCTION DEFINITIONS #
  #################################
  */
+#ifndef VRNA_WITHOUT_TTY_COLORS
 static const char* get_log_level_string(vrna_log_levels_e level) {
     switch (level) {
         case VRNA_LOG_LEVEL_DEBUG:    return "[DEBUG]";
@@ -73,6 +77,7 @@ static const char* get_log_level_color(vrna_log_levels_e level) {
         default:                      return ANSI_COLOR_RESET;
     }
 }
+#endif
 
 static void lock(void);
 
@@ -108,6 +113,7 @@ static void log_default(vrna_log_event_t* event) {
     }
 
     /* print log level */
+#ifndef VRNA_WITHOUT_TTY_COLORS
     if (isatty(fileno(logger.default_file))) {
         fprintf(logger.default_file, "%s%-9s" ANSI_COLOR_RESET " ",
                 get_log_level_color(event->level), get_log_level_string(event->level));
@@ -120,6 +126,7 @@ static void log_default(vrna_log_event_t* event) {
                     event->line_number);
         }
     }
+#endif
 
     /* print actual message */
     vfprintf(logger.default_file, event->format_string, event->params);

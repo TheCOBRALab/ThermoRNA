@@ -2,13 +2,13 @@
 // is loaded now, also when they were called with the same model details before another set was
 // loaded (vrna_params_dirty(), ViennaRNA 2.8.0), the G-quadruplex parameters have the values
 // of ViennaRNA 2.8.0, and the scaled tables are ViennaRNA's at other temperatures too.
+#include "test_files.hpp"
+
 #include <ViennaRNA/model.hpp>
 #include <ViennaRNA/params/basic.hpp>
 #include <ViennaRNA/params/default.hpp>
 #include <ViennaRNA/params/io.hpp>
 #include <gtest/gtest.h>
-
-#include <unistd.h>
 
 #include <array>
 #include <cmath>
@@ -115,22 +115,14 @@ TEST(ViennaRNAParams, ScalingUsesTheParameterSetLoadedLast) {
     EXPECT_STREQ(X->param_file, "stack + 7");
 
     // from a file
-    std::string path = "/tmp/thermorna_stack_XXXXXX";
-    if (const char* tmpdir = std::getenv("TMPDIR"); tmpdir && *tmpdir)
-        path = std::string(tmpdir) + "/thermorna_stack_XXXXXX";
-    const int fd = mkstemp(path.data());
-    ASSERT_NE(fd, -1) << path;
-    const std::string text = stack_file(stack, -12);
-    const bool written = write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size());
-    close(fd);
-    const int loaded =
-        written ? v::vrna_params_load(path.c_str(), VRNA_PARAMETER_FORMAT_DEFAULT) : 0;
-    std::remove(path.c_str());
-    ASSERT_EQ(loaded, 1) << path;
+    const std::string path = thermorna_test::make_temp_dir() + "/stack.par";
+    thermorna_test::write_text(path, stack_file(stack, -12));
+    ASSERT_EQ(v::vrna_params_load(path.c_str(), VRNA_PARAMETER_FORMAT_DEFAULT), 1) << path;
     P.reset(v::vrna_params(&md));
     X.reset(v::vrna_exp_params(&md));
     expect_stack(*P, stack, -12);
     expect_stack(*X, stack, -12);
+    EXPECT_STREQ(P->param_file, "stack.par");
 
     // NULL model details are the default ones
     P.reset(v::vrna_params(nullptr));
@@ -143,6 +135,34 @@ TEST(ViennaRNAParams, ScalingUsesTheParameterSetLoadedLast) {
     expect_stack(*P, stack, 0);
     expect_stack(*X, stack, 0);
     EXPECT_STREQ(P->param_file, "");
+}
+
+// File names are UTF-8 on every platform. That matters on Windows, whose C library reads a char
+// file name in the system's code page, and not every code page has a "Ψ".
+TEST(ViennaRNAParams, FileNamesAreUTF8) {
+    const StackTable stack = loaded_stack_energies();
+    const RestoreStack restore(stack);
+    v::vrna_md_t md = default_model();
+
+    const std::string dir = thermorna_test::make_temp_dir() + "/Ψ parameters";
+    thermorna_test::make_dir(dir);
+    const std::string path = dir + "/stack.par";
+    thermorna_test::write_text(path, stack_file(stack, 5));
+    ASSERT_EQ(v::vrna_params_load(path.c_str(), VRNA_PARAMETER_FORMAT_DEFAULT), 1) << path;
+    Params P(v::vrna_params(&md));
+    expect_stack(*P, stack, 5);
+    EXPECT_STREQ(P->param_file, "stack.par");
+#ifdef _WIN32
+    // '\\' separates folders there as well
+    const std::string backslashed = dir + "\\stack.par";
+    ASSERT_EQ(v::vrna_params_load(backslashed.c_str(), VRNA_PARAMETER_FORMAT_DEFAULT), 1);
+    P.reset(v::vrna_params(&md));
+    EXPECT_STREQ(P->param_file, "stack.par");
+#endif
+
+    const std::string saved = dir + "/saved.par";
+    ASSERT_EQ(v::vrna_params_save(saved.c_str(), VRNA_PARAMETER_FORMAT_DEFAULT), 1) << saved;
+    EXPECT_EQ(thermorna_test::file_text(saved).rfind("## RNAfold parameter file v2.0", 0), 0u);
 }
 
 // Loading is the only thing that marks the scaled tables as out of date: a file that could not

@@ -1,12 +1,12 @@
 #include "RNAstructure/params/datatable.hpp"
 
+#include "RNAstructure/detail/files.hpp"
 #include "RNAstructure/error.hpp"
 #include "RNAstructure/params/parameter_set.hpp"
 #include "RNAstructure/utils/graphemes.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <map>
 #include <sstream>
 
@@ -19,8 +19,8 @@ constexpr Code kAmbiguousCode = 0xFE;
 
 std::string resolve_data_directory(const std::string& requested) {
     if (!requested.empty()) return requested;
-    const char* environment = std::getenv("DATAPATH");
-    if (environment != nullptr && *environment != '\0') return environment;
+    const std::string environment = detail::environment_variable("DATAPATH");
+    if (!environment.empty()) return environment;
     throw ParameterError(
         "No RNAstructure data_tables directory was given and the DATAPATH environment variable "
         "is not set.");
@@ -36,9 +36,10 @@ std::string missing_folder_message(const std::string& folder, const std::string&
                "'; name it with Modification::alphabet ({\"\", \"" + folder + "\"}).";
     }
     std::string parent = base_directory;
-    while (parent.size() > 1 && parent.back() == '/') parent.pop_back();
-    const std::size_t slash = parent.find_last_of('/');
-    if (folder.find('/') == std::string::npos && slash != std::string::npos) {
+    while (parent.size() > 1 && detail::is_path_separator(parent.back())) parent.pop_back();
+    const std::size_t slash = parent.find_last_of(detail::kPathSeparators);
+    if (folder.find_first_of(detail::kPathSeparators) == std::string::npos &&
+        slash != std::string::npos) {
         const std::string sibling = parent.substr(0, slash + 1) + folder;
         if (is_directory(sibling)) message += " Did you mean '" + sibling + "'?";
     }

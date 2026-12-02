@@ -91,14 +91,28 @@ namespace thermorna::viennarna {
 #define VERSION "2.7"
 
 /* Constant definitions for math error conditions
+ *
+ * <math.h> of the C library of Windows has macros with these six names as well: it defines
+ * them as _DOMAIN ... _PLOSS, to which it gives the values below. Written the same way here,
+ * the two sets of definitions are one; with the numbers, the second would be a macro
+ * redefinition. (So on Windows a file that uses these names includes <math.h>.)
  */
 
+#ifdef _WIN32
+#define DOMAIN _DOMAIN
+#define SING _SING
+#define OVERFLOW _OVERFLOW
+#define UNDERFLOW _UNDERFLOW
+#define TLOSS _TLOSS
+#define PLOSS _PLOSS
+#else
 #define DOMAIN 1    /* argument domain error */
 #define SING 2      /* argument singularity */
 #define OVERFLOW 3  /* overflow range error */
 #define UNDERFLOW 4 /* underflow range error */
 #define TLOSS 5     /* total loss of precision */
 #define PLOSS 6     /* partial loss of precision */
+#endif
 
 #define EDOM 33
 #define ERANGE 34

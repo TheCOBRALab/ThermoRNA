@@ -232,7 +232,8 @@ inline int vrna_en_internal(unsigned int n1, unsigned int n2, unsigned int type,
             energy += (u <= MAXLOOP) ? (P->internal_loop[u])
                                      : (P->internal_loop[30] + (int) (P->lxc * log((u) / 30.)));
 
-            energy += std::min(MAX_NINIO, (int) (nl - ns) * P->ninio[2]);
+            /* (std::min): <windows.h> has a macro min() */
+            energy += (std::min)(MAX_NINIO, (int) (nl - ns) * P->ninio[2]);
 
             energy += P->mismatchI[type][si1][sj1] + P->mismatchI[type_2][sq1][sp1];
 

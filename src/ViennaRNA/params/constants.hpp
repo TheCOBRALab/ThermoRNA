@@ -24,8 +24,8 @@ namespace thermorna::viennarna {
 #define TURN 3
 /** The maximum loop length */
 #define MAXLOOP 30
-/** The maximum interior loop length */
-#define MAX_INTLOOP (static_cast<unsigned int>(std::min(30, MAXLOOP)))
+/** The maximum interior loop length ((std::min): <windows.h> has a macro min()) */
+#define MAX_INTLOOP (static_cast<unsigned int>((std::min)(30, MAXLOOP)))
 
 #define UNIT 100
 

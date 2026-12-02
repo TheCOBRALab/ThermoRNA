@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(ThermoRNA
-    VERSION 0.2.3
+    VERSION 0.2.4
     LANGUAGES CXX
     DESCRIPTION "ThermoRNA: A C++ library for processing thermodynamic data of RNA structures and their energy calculations."
 )
@@ -17,7 +17,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # option(THERMORNA_KNOTERGY "Build the Knotergy components" ON)
 option(THERMORNA_VIENNARNA "Build the ViennaRNA components" ON)
-option(THERMORNA_RNASTRUCTURE "Build the RNAstructure parameter loader and energy functions (efn2)" OFF)
+option(THERMORNA_RNASTRUCTURE "Build the RNAstructure parameter loader and energy functions (efn2)" ON)
 
 if(NOT THERMORNA_VIENNARNA)
     message(FATAL_ERROR "THERMORNA_VIENNARNA must be enabled.")
@@ -45,6 +45,24 @@ endif()
 option(THERMORNA_WARNINGS "Enable ThermoRNA compiler warnings" ${THERMORNA_WARNINGS_DEFAULT})
 
 message(STATUS "  Warnings:   ${THERMORNA_WARNINGS}")
+
+# The option that stops the compiler from fusing a multiplication and an addition into one
+# operation, which rounds differently. Microsoft's compiler does not fuse under /fp:precise
+# (since Visual Studio 2022); clang-cl takes Clang's own option through /clang:.
+if(NOT MSVC)
+    set(THERMORNA_NO_FMA -ffp-contract=off)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(THERMORNA_NO_FMA /clang:-ffp-contract=off)
+else()
+    set(THERMORNA_NO_FMA /fp:precise)
+endif()
+
+# The address and undefined-behaviour sanitizers of the Debug and Strict builds. Not on Windows:
+# MinGW has no runtime for them, and Microsoft's compiler only has the first.
+set(THERMORNA_SANITIZE "")
+if(NOT WIN32 AND (CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Strict"))
+    set(THERMORNA_SANITIZE -fsanitize=address,undefined -fno-sanitize-recover=all)
+endif()
 
 # ------------------------- External Dependencies -------------------------
 
@@ -100,7 +118,7 @@ if(THERMORNA_RNASTRUCTURE)
     # No fused multiply-add, so that rounding of parameter values, temperature rescaling and
     # energies is the same on every platform (RNAstructure on x86-64 does not fuse them either).
     set_source_files_properties(${ThermoRNARNAstructureSources} PROPERTIES
-        COMPILE_OPTIONS "-ffp-contract=off")
+        COMPILE_OPTIONS "${THERMORNA_NO_FMA}")
     list(APPEND ThermoRNASources ${ThermoRNARNAstructureSources})
 endif()
 
@@ -132,14 +150,34 @@ endif()
 
 # ------------------------- Compiler Flags -------------------------
 
-if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Strict")
+if(MSVC)
+    # Microsoft's compiler, and clang-cl, which takes its options. Optimisation and debug
+    # information are the ones CMake gives the build type or, with Visual Studio's generators,
+    # the configuration chosen when building (cmake --build build --config Release).
+    message(STATUS "Building ThermoRNA with the options of Microsoft's compiler")
+
+    # The sources are UTF-8. The definitions turn off Microsoft's deprecation of standard C
+    # functions such as fopen() and of POSIX names such as strdup().
+    target_compile_options(ThermoRNALib PRIVATE /utf-8)
+    target_compile_definitions(ThermoRNALib PRIVATE
+        _CRT_SECURE_NO_WARNINGS
+        _CRT_NONSTDC_NO_WARNINGS
+    )
+
+    if(THERMORNA_WARNINGS)
+        target_compile_options(ThermoRNALib PRIVATE /W4)
+
+        if(CMAKE_BUILD_TYPE STREQUAL "Strict")
+            target_compile_options(ThermoRNALib PRIVATE /WX)
+        endif()
+    endif()
+elseif(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Strict")
     message(STATUS "Building ThermoRNA in Debug mode")
 
     target_compile_options(ThermoRNALib PRIVATE
         -g
         -O0
-        -fsanitize=address,undefined
-        -fno-sanitize-recover=all
+        ${THERMORNA_SANITIZE}
         -fno-omit-frame-pointer
     )
 
@@ -159,10 +197,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Strict")
         endif()
     endif()
 
-    target_link_options(ThermoRNALib PRIVATE
-        -fsanitize=address,undefined
-        -fno-sanitize-recover=all
-    )
+    target_link_options(ThermoRNALib PRIVATE ${THERMORNA_SANITIZE})
 else()
     message(STATUS "Building ThermoRNA in Release/Normal mode")
 
@@ -191,6 +226,9 @@ option(THERMORNA_BUILD_TESTS "Build ThermoRNA's unit tests" ${THERMORNA_BUILD_TE
 if(THERMORNA_BUILD_TESTS AND THERMORNA_RNASTRUCTURE)
     if(NOT TARGET GTest::gtest_main)
         set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+        # With Microsoft's compiler googletest otherwise links the static C runtime, which
+        # cannot be mixed with the DLL runtime that ThermoRNA is built for.
+        set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
         FetchContent_Declare(googletest
             GIT_REPOSITORY https://github.com/google/googletest.git
             GIT_TAG        v1.15.2
@@ -204,26 +242,35 @@ if(THERMORNA_BUILD_TESTS AND THERMORNA_RNASTRUCTURE)
     target_link_libraries(ThermoRNATests PRIVATE ThermoRNALib GTest::gtest_main)
     # The tests redo some of RNAstructure's arithmetic to compare with, so they follow the same
     # rule as the library: no fused multiply-add (Clang fuses by default on Apple Silicon).
-    target_compile_options(ThermoRNATests PRIVATE -ffp-contract=off)
+    target_compile_options(ThermoRNATests PRIVATE ${THERMORNA_NO_FMA})
     target_compile_definitions(ThermoRNATests PRIVATE
         THERMORNA_TEST_PARAMS="${CMAKE_CURRENT_SOURCE_DIR}/params/RNAstructure")
 
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Strict")
-        target_compile_options(ThermoRNATests PRIVATE
-            -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
-        target_link_options(ThermoRNATests PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    if(MSVC)
+        # The sources are UTF-8 ("Ψ" is a folder name in the tests).
+        target_compile_options(ThermoRNATests PRIVATE /utf-8)
+    endif()
+
+    if(THERMORNA_SANITIZE)
+        target_compile_options(ThermoRNATests PRIVATE ${THERMORNA_SANITIZE} -fno-omit-frame-pointer)
+        target_link_options(ThermoRNATests PRIVATE ${THERMORNA_SANITIZE})
     endif()
 
     include(GoogleTest)
     gtest_discover_tests(ThermoRNATests DISCOVERY_MODE PRE_TEST)
 
+    # cmake --build build --target check: builds what the tests need and runs them all.
+    add_custom_target(check
+        COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -C $<CONFIG>
+        DEPENDS ThermoRNATests thermorna_dump
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        USES_TERMINAL)
+
     # Bit-for-bit comparison against RNAstructure's own loader (datatable::opendat and
     # ScaleToTemperature). Point THERMORNA_RNASTRUCTURE_SOURCE at an RNAstructure source tree.
     add_executable(thermorna_dump tools/rnastructure_parity/thermorna_dump.cpp)
     target_link_libraries(thermorna_dump PRIVATE ThermoRNALib)
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Strict")
-        target_link_options(thermorna_dump PRIVATE -fsanitize=address,undefined)
-    endif()
+    target_link_options(thermorna_dump PRIVATE ${THERMORNA_SANITIZE})
 
     set(THERMORNA_RNASTRUCTURE_SOURCE "" CACHE PATH "RNAstructure source tree for parity tests")
     if(THERMORNA_RNASTRUCTURE_SOURCE)
@@ -268,6 +315,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         "${CMAKE_CURRENT_SOURCE_DIR}/test/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/test/*.hpp"
     )
+    list(FILTER THERMORNA_FORMAT_FILES EXCLUDE REGEX "/params/intl[^/]*\\.hpp$")
 
     if(CLANG_FORMAT_EXE)
         add_custom_target(format

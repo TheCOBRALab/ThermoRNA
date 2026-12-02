@@ -1,12 +1,7 @@
 #include "RNAstructure/params/parameter_set.hpp"
 
+#include "RNAstructure/detail/files.hpp"
 #include "RNAstructure/error.hpp"
-
-// POSIX directory access (Linux and macOS, the platforms Knotergy supports; std::filesystem is
-// avoided for older macOS toolchains, as in Knotergy).
-#include <sys/stat.h>
-
-#include <dirent.h>
 
 #include <algorithm>
 
@@ -25,15 +20,15 @@ bool ends_with(const std::string& text, const std::string& suffix) {
 // Last path component, or "" when there is none worth showing ("", ".", "..").
 std::string folder_name(const std::string& directory) {
     std::string path = directory;
-    while (path.size() > 1 && path.back() == '/') path.pop_back();
-    const std::size_t slash = path.find_last_of('/');
+    while (path.size() > 1 && detail::is_path_separator(path.back())) path.pop_back();
+    const std::size_t slash = path.find_last_of(detail::kPathSeparators);
     std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
     if (name == "." || name == ".." || name == "/") name.clear();
     return name;
 }
 
 std::string join_path(const std::string& directory, const std::string& name) {
-    if (directory.empty() || directory.back() == '/') return directory + name;
+    if (directory.empty() || detail::is_path_separator(directory.back())) return directory + name;
     return directory + "/" + name;
 }
 
@@ -73,31 +68,32 @@ std::string joined(const std::vector<std::string>& sets) {
     return out;
 }
 
+// The names of everything in a parameter folder. Throws ParameterError if it cannot be read.
+std::vector<std::string> entries_of_folder(const std::string& directory) {
+    std::vector<std::string> names;
+    if (!detail::directory_entries(directory, names)) {
+        throw ParameterError(detail::directory_exists(directory)
+                                 ? "Cannot read the parameter folder '" + directory + "'."
+                                 : "The parameter folder '" + directory + "' does not exist.");
+    }
+    return names;
+}
+
 }  // namespace
 
 std::string ParameterSetLocation::file(const std::string& table,
                                        const std::string& extension) const {
     std::string path = directory;
-    if (!path.empty() && path.back() != '/') path += '/';
+    if (!path.empty() && !detail::is_path_separator(path.back())) path += '/';
     if (!prefix.empty()) path += prefix + ".";
     return path + table + extension;
 }
 
-bool is_directory(const std::string& path) {
-    struct stat info{};
-    return !path.empty() && ::stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
-}
+bool is_directory(const std::string& path) { return detail::directory_exists(path); }
 
 std::vector<std::string> list_parameter_sets(const std::string& directory) {
-    DIR* dir = ::opendir(directory.c_str());
-    if (dir == nullptr) {
-        throw ParameterError(is_directory(directory)
-                                 ? "Cannot read the parameter folder '" + directory + "'."
-                                 : "The parameter folder '" + directory + "' does not exist.");
-    }
     std::vector<std::string> sets;
-    while (const dirent* entry = ::readdir(dir)) {
-        const std::string file = entry->d_name;
+    for (const std::string& file : entries_of_folder(directory)) {
         if (file == kUnprefixedSpecification) {
             sets.emplace_back();
         } else if (ends_with(file, kSpecificationSuffix) &&
@@ -106,7 +102,6 @@ std::vector<std::string> list_parameter_sets(const std::string& directory) {
                 file.substr(0, file.size() - std::char_traits<char>::length(kSpecificationSuffix)));
         }
     }
-    ::closedir(dir);
     std::sort(sets.begin(), sets.end());
     return sets;
 }
@@ -144,18 +139,10 @@ ParameterSetLocation locate_parameter_set(const std::string& directory, const st
 }
 
 std::vector<ParameterSetLocation> list_set_folders(const std::string& root) {
-    DIR* dir = ::opendir(root.c_str());
-    if (dir == nullptr) {
-        throw ParameterError(is_directory(root)
-                                 ? "Cannot read the parameter folder '" + root + "'."
-                                 : "The parameter folder '" + root + "' does not exist.");
-    }
     std::vector<std::string> names;
-    while (const dirent* entry = ::readdir(dir)) {
-        const std::string name = entry->d_name;
+    for (const std::string& name : entries_of_folder(root)) {
         if (!name.empty() && name[0] != '.') names.push_back(name);
     }
-    ::closedir(dir);
     std::sort(names.begin(), names.end());
 
     std::vector<ParameterSetLocation> sets;
