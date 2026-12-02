@@ -32,17 +32,8 @@ std::vector<std::string_view> split(std::string_view text) {
 std::size_t first_length(std::string_view text) {
     if (text.empty()) return 0;
 
-    const auto* p = reinterpret_cast<const unsigned char*>(text.data());
-    const std::size_t n = text.size();
-
-    const std::size_t ascii_length = detail::ascii_grapheme_length(p, 0, n);
-    if (ascii_length != 0) return ascii_length;
-
-    const std::string_view span = text.substr(0, detail::unicode_span_end(p, 0, n));
-    for (std::string_view g : una::views::grapheme::utf8(span)) {
-        return g.size();
-    }
-    return span.size();
+    auto graphemes = una::views::grapheme::utf8(text);
+    return (*graphemes.begin()).size();
 }
 
 }  // namespace thermorna::rnastructure::graphemes

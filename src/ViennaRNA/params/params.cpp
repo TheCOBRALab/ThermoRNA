@@ -591,7 +591,7 @@ PRIVATE vrna_exp_param_t* get_scaled_exp_params(vrna_md_t* md, double pfs) {
     strncpy(pf->Hexaloops, Hexaloops, 361);
 
     /* Salt correction for stack and multiloop */
-    pf->SaltMLbase = pf->SaltMLclosing = pf->SaltDPXInit = 0.;
+    pf->SaltMLbase = pf->SaltMLclosing = pf->SaltDPXInit = 0;
 
     if (salt_conc == salt_standard) {
         pf->expSaltStack = 1.;
@@ -807,7 +807,7 @@ PRIVATE vrna_exp_param_t* get_exp_params_ali(vrna_md_t* md, unsigned int n_seq, 
     strncpy(pf->Hexaloops, Hexaloops, 361);
 
     /* Salt correction for stack and multiloop */
-    pf->SaltMLbase = pf->SaltMLclosing = pf->SaltDPXInit = 0.;
+    pf->SaltMLbase = pf->SaltMLclosing = pf->SaltDPXInit = 0;
 
     if (salt_conc == salt_standard) {
         pf->expSaltStack = 1.;
